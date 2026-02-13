@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>方块世界</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+html,body{width:100%;height:100%;overflow:hidden;background:#87CEEB;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#ui{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+#hotbar{position:absolute;bottom:env(safe-area-inset-bottom,8px);left:50%;transform:translateX(-50%);display:flex;gap:4px;pointer-events:auto;padding:4px;background:rgba(0,0,0,0.4);border-radius:8px}
+.slot{width:48px;height:48px;border:2px solid #555;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:28px;background:rgba(139,119,101,0.6);cursor:pointer}
+.slot.active{border-color:#fff;background:rgba(139,119,101,0.9);box-shadow:0 0 8px rgba(255,255,255,0.5)}
+#controls{position:absolute;bottom:calc(env(safe-area-inset-bottom,8px) + 64px);left:12px;display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+#controls-right{position:absolute;bottom:calc(env(safe-area-inset-bottom,8px) + 64px);right:12px;display:flex;flex-direction:column;gap:6px;pointer-events:auto}
+.ctrl-row{display:flex;gap:6px;justify-content:center}
+.btn{width:52px;height:52px;border-radius:12px;background:rgba(0,0,0,0.35);border:2px solid rgba(255,255,255,0.3);color:#fff;font-size:22px;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.btn:active{background:rgba(255,255,255,0.3)}
+.btn-wide{width:110px;font-size:16px}
+#score{position:absolute;top:env(safe-area-inset-top,12px);left:12px;color:#fff;font:bold 16px/1.4 system-ui;text-shadow:1px 1px 2px rgba(0,0,0,0.6);pointer-events:none}
+#crosshair{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:rgba(255,255,255,0.6);font-size:24px;pointer-events:none}
+#splash{position:absolute;top:0;left:0;width:100%;height:100%;background:linear-gradient(180deg,#1a472a 0%,#2d5a27 50%,#8B7355 100%);display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:auto;z-index:10}
+#splash h1{color:#fff;font:bold 36px system-ui;text-shadow:2px 2px 4px rgba(0,0,0,0.5);margin-bottom:8px}
+#splash p{color:rgba(255,255,255,0.7);font:16px system-ui;margin-bottom:32px}
+#splash button{padding:14px 48px;font:bold 20px system-ui;background:#4CAF50;color:#fff;border:none;border-radius:12px;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,0.3)}
+#splash button:active{background:#388E3C}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <div id="splash">
+    <h1>🟫 方块世界</h1>
+    <p>建造你的世界</p>
+    <button onclick="startGame()">开始游戏</button>
+  </div>
+  <div id="score">方块: 0 | 层: 1</div>
+  <div id="crosshair">+</div>
+  <div id="hotbar"></div>
+  <div id="controls">
+    <div class="ctrl-row"><div class="btn" data-dir="up">↑</div></div>
+    <div class="ctrl-row">
+      <div class="btn" data-dir="left">←</div>
+      <div class="btn" data-dir="down">↓</div>
+      <div class="btn" data-dir="right">→</div>
+    </div>
+  </div>
+  <div id="controls-right">
+    <div class="ctrl-row"><div class="btn btn-wide" id="btnPlace">放置</div></div>
+    <div class="ctrl-row"><div class="btn btn-wide" id="btnBreak">破坏</div></div>
+    <div class="ctrl-row">
+      <div class="btn" id="btnUp">⬆</div>
+      <div class="btn" id="btnDown">⬇</div>
+    </div>
+  </div>
+</div>
+<script>
+// === CONFIG ===
+const W=24,H=12,D=24,ISO_W=32,ISO_H=16;
+const BLOCKS={
+  air:{id:0,emoji:''},
+  grass:{id:1,emoji:'🟩',top:'#4CAF50',side:'#8B6914',front:'#6d5210'},
+  dirt:{id:2,emoji:'🟫',top:'#8B6914',side:'#7a5c12',front:'#6d5210'},
+  stone:{id:3,emoji:'⬜',top:'#9E9E9E',side:'#808080',front:'#696969'},
+  wood:{id:4,emoji:'🪵',top:'#A0522D',side:'#8B4513',front:'#6B3410'},
+  leaf:{id:5,emoji:'🌿',top:'#228B22',side:'#1B7A1B',front:'#156315'},
+  sand:{id:6,emoji:'🟨',top:'#F4D03F',side:'#D4AC0D',front:'#B7950B'},
+  water:{id:7,emoji:'🟦',top:'rgba(30,144,255,0.6)',side:'rgba(20,100,200,0.6)',front:'rgba(15,80,170,0.6)'},
+  brick:{id:8,emoji:'🧱',top:'#CB4335',side:'#B03A2E',front:'#922B21'},
+  snow:{id:9,emoji:'⬜',top:'#FDFEFE',side:'#E8E8E8',front:'#D0D0D0'}
+};
+const BLOCK_LIST=[null,'grass','dirt','stone','wood','leaf','sand','water','brick','snow'];
+const HOTBAR_ITEMS=['grass','dirt','stone','wood','leaf','sand','brick','snow'];
+
+// === STATE ===
+let world,cam,cursor,selectedSlot=0,blockCount=0,started=false;
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+
+function initWorld(){
+  world=new Uint8Array(W*H*D);
+  for(let x=0;x<W;x++)for(let z=0;z<D;z++){
+    let h=Math.floor(3+Math.sin(x*0.3)*Math.cos(z*0.3)*2);
+    for(let y=0;y<=h;y++){
+      let id=y===h?1:y>h-3?2:3;
+      setBlock(x,y,z,id);
+    }
+    // trees
+    if(Math.random()<0.04&&h>2){
+      for(let ty=h+1;ty<=h+4;ty++)setBlock(x,ty,z,4);
+      for(let lx=-1;lx<=1;lx++)for(let lz=-1;lz<=1;lz++)for(let ly=h+3;ly<=h+5;ly++){
+        let bx=x+lx,bz=z+lz;
+        if(bx>=0&&bx<W&&bz>=0&&bz<D&&getBlock(bx,ly,bz)===0)setBlock(bx,ly,bz,5);
+      }
+    }
+    // water in low areas
+    if(h<2)for(let y=h+1;y<=2;y++)setBlock(x,y,z,7);
+  }
+  cam={x:W/2,y:6,z:D/2,rotY:Math.PI/4};
+  cursor={x:Math.floor(W/2),y:4,z:Math.floor(D/2)};
+}
+
+function idx(x,y,z){return x+y*W+z*W*H}
+function getBlock(x,y,z){
+  if(x<0||x>=W||y<0||y>=H||z<0||z>=D)return 0;
+  return world[idx(x,y,z)];
+}
+function setBlock(x,y,z,v){
+  if(x<0||x>=W||y<0||y>=H||z<0||z>=D)return;
+  world[idx(x,y,z)]=v;
+}
+
+// === ISOMETRIC RENDERING ===
+function toScreen(x,y,z){
+  let dx=x-cam.x,dz=z-cam.z;
+  let sx=canvas.width/2+(dx-dz)*ISO_W/2;
+  let sy=canvas.height/2+(dx+dz)*ISO_H/2-y*ISO_H;
+  return{x:sx,y:sy};
+}
+
+function drawBlock(x,y,z,blockId){
+  let name=BLOCK_LIST[blockId];
+  if(!name)return;
+  let b=BLOCKS[name];
+  let s=toScreen(x,y,z);
+  let w=ISO_W/2,h=ISO_H/2;
+  let isCursor=x===cursor.x&&y===cursor.y&&z===cursor.z;
+
+  // top face
+  ctx.fillStyle=b.top;
+  ctx.beginPath();
+  ctx.moveTo(s.x,s.y-h);
+  ctx.lineTo(s.x+w,s.y);
+  ctx.lineTo(s.x,s.y+h);
+  ctx.lineTo(s.x-w,s.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // left face
+  ctx.fillStyle=b.side;
+  ctx.beginPath();
+  ctx.moveTo(s.x-w,s.y);
+  ctx.lineTo(s.x,s.y+h);
+  ctx.lineTo(s.x,s.y+h+ISO_H);
+  ctx.lineTo(s.x-w,s.y+ISO_H);
+  ctx.closePath();
+  ctx.fill();
+
+  // right face
+  ctx.fillStyle=b.front;
+  ctx.beginPath();
+  ctx.moveTo(s.x+w,s.y);
+  ctx.lineTo(s.x,s.y+h);
+  ctx.lineTo(s.x,s.y+h+ISO_H);
+  ctx.lineTo(s.x+w,s.y+ISO_H);
+  ctx.closePath();
+  ctx.fill();
+
+  // cursor highlight
+  if(isCursor){
+    ctx.strokeStyle='rgba(255,255,255,0.8)';
+    ctx.lineWidth=2;
+    ctx.beginPath();
+    ctx.moveTo(s.x,s.y-h);
+    ctx.lineTo(s.x+w,s.y);
+    ctx.lineTo(s.x,s.y+h);
+    ctx.lineTo(s.x-w,s.y);
+    ctx.closePath();
+    ctx.stroke();
+    // also outline sides
+    ctx.beginPath();
+    ctx.moveTo(s.x-w,s.y);ctx.lineTo(s.x-w,s.y+ISO_H);
+    ctx.moveTo(s.x+w,s.y);ctx.lineTo(s.x+w,s.y+ISO_H);
+    ctx.moveTo(s.x,s.y+h);ctx.lineTo(s.x,s.y+h+ISO_H);
+    ctx.stroke();
+  }
+}
+
+function render(){
+  canvas.width=window.innerWidth*devicePixelRatio;
+  canvas.height=window.innerHeight*devicePixelRatio;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+
+  // sky gradient
+  let sky=ctx.createLinearGradient(0,0,0,canvas.height/devicePixelRatio);
+  sky.addColorStop(0,'#87CEEB');
+  sky.addColorStop(1,'#E0F0FF');
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,canvas.width,canvas.height);
+
+  // collect visible blocks and sort by depth
+  let draws=[];
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(let z=0;z<D;z++){
+    let b=getBlock(x,y,z);
+    if(b===0)continue;
+    // check if any face visible (simple: check if neighbor missing)
+    let vis=y===H-1||getBlock(x,y+1,z)===0||
+            x===0||getBlock(x-1,y,z)===0||
+            z===D-1||getBlock(x,y,z+1)===0||
+            x===W-1||getBlock(x+1,y,z)===0||
+            z===0||getBlock(x,y,z-1)===0;
+    if(!vis)continue;
+    draws.push({x,y,z,b,depth:x+z-y*0.01});
+  }
+  // cursor empty block
+  if(getBlock(cursor.x,cursor.y,cursor.z)===0){
+    let s=toScreen(cursor.x,cursor.y,cursor.z);
+    let w=ISO_W/2,h=ISO_H/2;
+    draws.push({x:cursor.x,y:cursor.y,z:cursor.z,b:-1,depth:cursor.x+cursor.z-cursor.y*0.01});
+  }
+
+  draws.sort((a,b)=>a.depth-b.depth);
+
+  for(let d of draws){
+    if(d.b===-1){
+      // draw cursor wireframe on empty
+      let s=toScreen(d.x,d.y,d.z);
+      let w=ISO_W/2,h=ISO_H/2;
+      ctx.strokeStyle='rgba(255,255,0,0.5)';
+      ctx.lineWidth=1.5;
+      ctx.setLineDash([4,4]);
+      ctx.beginPath();
+      ctx.moveTo(s.x,s.y-h);ctx.lineTo(s.x+w,s.y);ctx.lineTo(s.x,s.y+h);ctx.lineTo(s.x-w,s.y);ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else {
+      drawBlock(d.x,d.y,d.z,d.b);
+    }
+  }
+
+  updateUI();
+}
+
+function updateUI(){
+  let cnt=0;
+  for(let i=0;i<world.length;i++)if(world[i]>0)cnt++;
+  blockCount=cnt;
+  document.getElementById('score').textContent=`方块: ${cnt} | 层: ${cursor.y+1} | 位置: ${cursor.x},${cursor.z}`;
+}
+
+// === HOTBAR ===
+function buildHotbar(){
+  let hb=document.getElementById('hotbar');
+  hb.innerHTML='';
+  HOTBAR_ITEMS.forEach((name,i)=>{
+    let s=document.createElement('div');
+    s.className='slot'+(i===selectedSlot?' active':'');
+    s.textContent=BLOCKS[name].emoji;
+    s.addEventListener('pointerdown',e=>{e.preventDefault();selectedSlot=i;buildHotbar()});
+    hb.appendChild(s);
+  });
+}
+
+// === CONTROLS ===
+function moveDir(dir){
+  let dx=0,dz=0;
+  if(dir==='up'){dx=-1;dz=-1}
+  if(dir==='down'){dx=1;dz=1}
+  if(dir==='left'){dx=-1;dz=1}
+  if(dir==='right'){dx=1;dz=-1}
+  let nx=cursor.x+dx,nz=cursor.z+dz;
+  if(nx>=0&&nx<W&&nz>=0&&nz<D){
+    cursor.x=nx;cursor.z=nz;
+    cam.x+=(nx-cam.x)*0.3;
+    cam.z+=(nz-cam.z)*0.3;
+    render();
+  }
+}
+
+function placeBlock(){
+  let x=cursor.x,y=cursor.y,z=cursor.z;
+  if(getBlock(x,y,z)===0){
+    let name=HOTBAR_ITEMS[selectedSlot];
+    setBlock(x,y,z,BLOCKS[name].id);
+    render();
+  }
+}
+
+function breakBlock(){
+  let x=cursor.x,y=cursor.y,z=cursor.z;
+  if(getBlock(x,y,z)!==0){
+    setBlock(x,y,z,0);
+    render();
+  }
+}
+
+function moveCursorY(dy){
+  let ny=cursor.y+dy;
+  if(ny>=0&&ny<H){cursor.y=ny;render()}
+}
+
+// === TOUCH CONTROLS ===
+document.querySelectorAll('[data-dir]').forEach(el=>{
+  let iv;
+  el.addEventListener('pointerdown',e=>{e.preventDefault();moveDir(el.dataset.dir);iv=setInterval(()=>moveDir(el.dataset.dir),150)});
+  el.addEventListener('pointerup',()=>clearInterval(iv));
+  el.addEventListener('pointerleave',()=>clearInterval(iv));
+  el.addEventListener('pointercancel',()=>clearInterval(iv));
+});
+document.getElementById('btnPlace').addEventListener('pointerdown',e=>{e.preventDefault();placeBlock()});
+document.getElementById('btnBreak').addEventListener('pointerdown',e=>{e.preventDefault();breakBlock()});
+document.getElementById('btnUp').addEventListener('pointerdown',e=>{e.preventDefault();moveCursorY(1)});
+document.getElementById('btnDown').addEventListener('pointerdown',e=>{e.preventDefault();moveCursorY(-1)});
+
+// === SWIPE on canvas for camera ===
+let touchStart=null;
+canvas.addEventListener('pointerdown',e=>{touchStart={x:e.clientX,y:e.clientY}});
+canvas.addEventListener('pointermove',e=>{
+  if(!touchStart)return;
+  let dx=e.clientX-touchStart.x,dy=e.clientY-touchStart.y;
+  if(Math.abs(dx)>20||Math.abs(dy)>20){
+    if(Math.abs(dx)>Math.abs(dy)){
+      moveDir(dx>0?'right':'left');
+    }else{
+      moveDir(dy>0?'down':'up');
+    }
+    touchStart={x:e.clientX,y:e.clientY};
+  }
+});
+canvas.addEventListener('pointerup',()=>{touchStart=null});
+
+// tap to place
+canvas.addEventListener('dblclick',e=>{e.preventDefault();placeBlock()});
+
+// keyboard
+document.addEventListener('keydown',e=>{
+  if(!started)return;
+  switch(e.key){
+    case'ArrowUp':case'w':moveDir('up');break;
+    case'ArrowDown':case's':moveDir('down');break;
+    case'ArrowLeft':case'a':moveDir('left');break;
+    case'ArrowRight':case'd':moveDir('right');break;
+    case'q':moveCursorY(1);break;
+    case'e':moveCursorY(-1);break;
+    case' ':placeBlock();break;
+    case'x':case'Backspace':breakBlock();break;
+    case'1':case'2':case'3':case'4':case'5':case'6':case'7':case'8':
+      selectedSlot=parseInt(e.key)-1;buildHotbar();break;
+  }
+});
+
+window.addEventListener('resize',()=>{if(started)render()});
+
+function startGame(){
+  document.getElementById('splash').style.display='none';
+  started=true;
+  initWorld();
+  buildHotbar();
+  render();
+}
+</script>
+</body>
+</html>
